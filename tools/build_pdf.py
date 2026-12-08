@@ -11,6 +11,7 @@ playwright install chromium
 python tools/build_pdf.py
 """
 import argparse, base64, mimetypes, re, shutil, sys, tempfile
+from urllib.parse import unquote, urlsplit
 from pathlib import Path
 
 from PIL import Image
@@ -67,15 +68,15 @@ WAIT_JS = """async () => {
 def inline_images(html_path: Path) -> int:
     """Embed every <img> as a data URI and drop loading="lazy", so no image can fail to load."""
     text = html_path.read_text(encoding="utf-8")
-    count = 0
+    embedded = set()
 
     def fix_tag(m):
-        nonlocal count
         tag = m.group(0)
         sm = re.search(r'\ssrc="([^"]*)"', tag)
         if not sm or not sm.group(1) or re.match(r"(https?:|data:)", sm.group(1)):
             return tag
-        img = (html_path.parent / sm.group(1)).resolve()
+        src = unquote(urlsplit(sm.group(1)).path)
+        img = (html_path.parent / src).resolve()
         if not img.exists():
             print(f"  WARNING: {html_path.name}: image file not found: {sm.group(1)}")
             return tag
@@ -83,12 +84,12 @@ def inline_images(html_path: Path) -> int:
         uri = f"data:{mime};base64," + base64.b64encode(img.read_bytes()).decode()
         tag = tag.replace(sm.group(0), f' src="{uri}"')
         tag = re.sub(r'\sloading="[^"]*"', "", tag)
-        count += 1
+        embedded.add(uri)
         return tag
 
     text = re.sub(r"<img\b[^>]*>", fix_tag, text)
     html_path.write_text(text, encoding="utf-8")
-    return count
+    return len(embedded)
 
 
 def visible_project_pages(index_html: str):

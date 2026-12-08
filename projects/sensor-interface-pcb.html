@@ -29,36 +29,186 @@
           odometry and localization.
         </p>
       </section>
-      <div class="ph hero-media"><span>Hero image or video</span></div>
+      <img
+        class="media hero-media"
+        src="../assets/images/sensor_interface_pcb/GoatPi_board_transparent.png"
+        alt="GoatPi sensor interface PCB with the RP2040 footprint, I2C connectors, power stage, and RS485 connector"
+        loading="lazy"
+      >
       <section>
         <h2>Challenge</h2>
-        <p class="todo">Add problem here.</p>
+        <p>
+          The robot needed reliable odometry for autonomous routines. Drivetrain
+          encoders drift when wheels slip, and traditional odometry wheels are difficult
+          to package consistently on a competition robot. The SparkFun OTOS optical
+          tracking sensor avoids wheel contact, so it is unaffected by drivetrain slip
+          and works with wheelbases such as omni-wheel drivetrains.
+        </p>
+        <p>
+          OTOS communicates over I2C, but the VEX V5 Brain has no native I2C interface.
+          Serial over the Brain's USB port was unreliable in practice, and there was no
+          clean off-the-shelf adapter for this purpose. I designed a custom interface
+          that reads the sensor locally and communicates with the Brain through its
+          native smart-port interface.
+        </p>
       </section>
       <section>
-        <h2>What I built</h2>
+        <h2>System architecture</h2>
+        <p>
+          The board acts as a bridge between the OTOS sensor and the VEX ecosystem:
+        </p>
+        <p style="text-align:center;font-weight:500;letter-spacing:.02em;">
+          OTOS sensor &rarr; I2C &rarr; RP2040 &rarr; RS485 &rarr; VEX V5 Brain
+        </p>
+        <p>
+          RS485 was selected because the Brain's smart ports already use that interface.
+          Differential signaling also improves noise immunity around motors and high-current
+          wiring. A four-pin RJ-style connector carries Vin, GND, RS485 A, and RS485 B,
+          so power and communication reach the board through a single smart cable.
+        </p>
+      </section>
+      <section>
+        <h2>Hardware design</h2>
         <ul>
-          <li>Designed a PCB to interface embedded I2C sensors with a central robot controller for odometry and localization.</li>
-          <li>Included onboard power regulation, an RP2040 processor, and RS485 communication to the central system.</li>
-          <li>Wrote custom C++ firmware for I2C and RS485 communication and odometry calculations.</li>
+          <li><strong>Compact layout.</strong> GoatPi V1.0 is a two-layer, 48.6 mm by 67 mm PCB in KiCad 9.0.6. The board uses a ground pour and three mounting holes. An oval cutout provides clearance for two #8-32 heat-set inserts at 1/2 inch spacing, matching the robot build system.</li>
+          <li><strong>Power regulation.</strong> An XL4015E1 buck converter steps the 10.0 V to 14.4 V battery input down to 5 V. The 5 V rail powers the RP2040 module, RS485 transceiver, and connected accessories. Input and output capacitors provide filtering and transient support.</li>
+          <li><strong>RS485 interface.</strong> An SP483EEN transceiver handles half-duplex communication. GP4 drives transmit data, GP5 receives data through a 3.3 V level-shifting divider, and GP6 controls driver direction. A 120 &Omega; termination resistor reduces bus reflections and noise.</li>
+          <li><strong>Expandable GPIO.</strong> A 45-pin, three-row female header exposes ground, power, and GPIO from the Waveshare RP2040 Zero. Jumpers can supply attached devices with 5 V or 3.3 V, selecting the appropriate voltage per use.</li>
+          <li><strong>Sensor expansion.</strong> Four JST SH QWIIC connectors provide two I2C buses: I2C0 on GP0 and GP1, and I2C1 on GP2 and GP3. This lets the board support additional sensors without a board redesign.</li>
+        </ul>
+        <figure class="project-figure">
+          <img
+            class="media"
+            src="../assets/images/sensor_interface_pcb/GoatPi - Case CAD.png"
+            alt="TPU enclosure CAD render for the GoatPi board"
+            loading="lazy"
+          >
+          <figcaption>The TPU enclosure protects the board while providing access to the GPIO header, smart cable port, I2C connectors, and RP2040 USB-C port.</figcaption>
+        </figure>
+        <figure class="project-figure">
+          <img
+            class="media"
+            src="../assets/images/sensor_interface_pcb/GoatPi_PCB_layout.png"
+            alt="Two-layer PCB layout for the GoatPi sensor interface board"
+            loading="lazy"
+          >
+          <figcaption>GoatPi PCB layout showing the RP2040 footprint, 45-pin GPIO header, I2C connectors, power stage, and RS485 circuitry.</figcaption>
+        </figure>
+        <figure class="project-figure">
+          <img
+            class="media"
+            src="../assets/images/sensor_interface_pcb/GoatPi_PCB_schematic.png"
+            alt="Horizontal GoatPi PCB schematic sheet"
+            loading="lazy"
+          >
+          <figcaption>The schematic covers the RP2040 footprint, GPIO header, I2C connectors, buck regulator, RS485 transceiver, and smart-port connector.</figcaption>
+        </figure>
+      </section>
+      <section>
+        <h2>Firmware</h2>
+        <p>
+          The C++ firmware was built with PlatformIO and the Arduino framework for the
+          RP2040. At startup, it initializes USB debug serial and RS485, starts I2C,
+          waits for the OTOS sensor, calibrates the IMU using 255 samples, applies the
+          mounting offset and calibration scalars, and resets tracking. It then reports
+          pose packets whenever the V5 Brain requests one.
+        </p>
+        <p>
+          The Brain sends a command byte. The board responds with a nine-byte packet:
+          a 0xEE start byte, 16-bit X and Y positions, 16-bit heading, a status byte,
+          and a 0xFF end byte. Position and heading use fixed-point encoding so the
+          complete pose fits in six bytes.
+        </p>
+        <ul>
+          <li><strong>Pose encoding.</strong> Position covers approximately &plusmn;10 m at about 0.3 mm per count. Heading covers approximately &plusmn;&pi; radians at about 0.0055 degrees per count.</li>
+          <li><strong>Calibration command.</strong> Byte 0xFF triggers an OTOS IMU calibration and tracking reset.</li>
+          <li><strong>Half-duplex control.</strong> The firmware enables the RS485 driver, writes the packet, waits for transmission to finish, then returns the bus to receive mode.</li>
+          <li><strong>Fault visibility.</strong> A response timeout sets a no-response status bit and shows orange; a disconnected OTOS stops replies and turns red. Both states clear as soon as the fault clears in the updated firmware.</li>
+        </ul>
+        <p>
+          The NeoPixel status LED provides immediate feedback during boot and operation:
+        </p>
+        <dl class="tech-list">
+          <div><dt>Cyan</dt><dd>Serial initialization</dd></div>
+          <div><dt>Blue</dt><dd>I2C initialization</dd></div>
+          <div><dt>Orange</dt><dd>Waiting for OTOS or Brain response timeout</dd></div>
+          <div><dt>Green</dt><dd>Normal operation</dd></div>
+          <div><dt>Purple</dt><dd>OTOS calibration</dd></div>
+          <div><dt>Pink</dt><dd>Unknown Brain command</dd></div>
+          <div><dt>Red</dt><dd>OTOS disconnected</dd></div>
+        </dl>
+      </section>
+      <section>
+        <h2>Calibration</h2>
+        <p>
+          OTOS distance and rotation have small mounting- and surface-dependent scale
+          errors. The firmware applies separate linear and angular scalars for each of
+          the team's two robots. Linear scaling was approximately 0.981 to 0.983 and
+          angular scaling approximately 0.997; I tuned these by driving straight and
+          turning test paths and correcting the measured percent error.
+        </p>
+      </section>
+      <section>
+        <h2>My Contributions</h2>
+        <ul>
+          <li>Designed the complete schematic and PCB layout independently in KiCad.</li>
+          <li>Selected the I2C-to-RS485 interface and designed the power, communication, expansion, and mounting features.</li>
+          <li>Wrote and debugged the RP2040 C++ firmware for OTOS acquisition, fixed-point pose packets, RS485 half-duplex communication, calibration, and fault reporting.</li>
+          <li>Tuned per-robot calibration values using linear and angular test movements.</li>
         </ul>
       </section>
       <section>
         <h2>Results</h2>
-        <p class="todo">Add results here.</p>
+        <p>
+          The board was used successfully at the VEX U World Championship and remained
+          reliable throughout competition. The robots showed noticeably better pose
+          consistency and less drift than drivetrain-based odometry, particularly after
+          slipping or changing trajectory.
+        </p>
+        <p>
+          <strong>Estimated results:</strong> autonomous success improved from roughly
+          10/20 runs at earlier qualifiers to over 15/20 at the Mid-Atlantic Qualifier
+          and World Championship. Pose consistency was estimated to improve by more
+          than three times. These figures include mechanical and software errors outside
+          odometry, so they should be viewed as honest directional estimates rather than
+          isolated measurements.
+        </p>
+      </section>
+      <section>
+        <h2>Future expansion</h2>
+        <p>
+          GoatPi was designed for reuse beyond the OTOS. Jumper-configurable power rails,
+          configurable 5 V or 3.3 V I/O, an exposed GPIO header, and four QWIIC connectors
+          allow it to support new sensors or accessories. Since I2C1 is already pinned
+          out and exposed in firmware, additional hardware can generally be added with
+          firmware updates rather than a new PCB.
+        </p>
       </section>
       <section>
         <h2>Tools &amp; Applied Skills</h2>
         <dl class="tech-list">
-          <div><dt>Tools</dt><dd>PCB design, RP2040, I2C, RS485, C++</dd></div>
-          <div><dt>Skills</dt><dd>Embedded hardware design, sensor interfacing, power regulation, firmware development, odometry calculations</dd></div>
+          <div><dt>Tools</dt><dd>KiCad 9.0.6, C++ and PlatformIO, Arduino RP2040 framework, RP2040, SparkFun OTOS, I2C, RS485</dd></div>
+          <div><dt>Skills</dt><dd>Embedded hardware design, PCB layout, power regulation, sensor interfacing, differential communication, firmware development, fault handling, fixed-point encoding, odometry calibration</dd></div>
         </dl>
       </section>
       <section>
         <h2>Gallery</h2>
         <div class="gal">
-          <div class="ph "><span>Photo or CAD render</span></div>
-          <div class="ph "><span>Photo or CAD render</span></div>
-          <div class="ph "><span>Photo or CAD render</span></div>
+          <a href="../assets/images/sensor_interface_pcb/GoatPi_board_clean.jpg">
+            <img class="media" src="../assets/images/sensor_interface_pcb/GoatPi_board_clean.jpg" alt="GoatPi PCB front view" loading="lazy">
+          </a>
+          <a href="../assets/images/sensor_interface_pcb/GoatPi - Fabricated Board.jpg">
+            <img class="media" src="../assets/images/sensor_interface_pcb/GoatPi - Fabricated Board.jpg" alt="Fabricated GoatPi board held in hand" loading="lazy">
+          </a>
+          <a href="../assets/images/sensor_interface_pcb/GoatPi - Case CAD.png">
+            <img class="media" src="../assets/images/sensor_interface_pcb/GoatPi - Case CAD.png" alt="CAD render of the TPU GoatPi enclosure" loading="lazy">
+          </a>
+          <a href="../assets/images/sensor_interface_pcb/GoatPi_PCB_layout.png">
+            <img class="media" src="../assets/images/sensor_interface_pcb/GoatPi_PCB_layout.png" alt="GoatPi two-layer PCB layout" loading="lazy">
+          </a>
+          <a href="../assets/images/sensor_interface_pcb/GoatPi_PCB_schematic.png">
+            <img class="media" src="../assets/images/sensor_interface_pcb/GoatPi_PCB_schematic.png" alt="GoatPi PCB schematic sheet" loading="lazy">
+          </a>
         </div>
       </section>
     </main>
