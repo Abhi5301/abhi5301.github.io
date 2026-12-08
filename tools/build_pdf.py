@@ -1,6 +1,14 @@
 #!/usr/bin/env python3
 """
 Build a static PDF copy of the portfolio site.
+
+Commands to install dependencies and run the script:
+
+pip install playwright pypdf pillow
+
+playwright install chromium
+
+python tools/build_pdf.py
 """
 import argparse, base64, mimetypes, re, shutil, sys, tempfile
 from pathlib import Path
