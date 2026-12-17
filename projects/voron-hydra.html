@@ -6,7 +6,7 @@
     <title>Voron 2.4 3D Printer &ldquo;Hydra&rdquo; | Abhi</title>
     <meta
       name="description"
-      content="A 350 mm Voron 2.4 built from a kit, with a CAN bus toolhead, Klipper macros for filament and color changes, and tuned input shaping."
+      content="A 350 mm Voron 2.4 that I specced, built and wired myself: a square, rigid frame, 120 V mains and 24 V electronics, a CAN bus toolhead and Klipper bring-up."
     >
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -25,10 +25,11 @@
       <section class="project-overview">
         <h2>Overview</h2>
         <p class="lead">
-          A 350 mm Voron 2.4 CoreXY printer that I built from a kit, then set up with a
-          CAN bus toolhead, Klipper firmware, custom macros for filament and color
-          changes, and tuned input shaping. Converting it to a tool changer for
-          multimaterial printing is the next step.
+          A 350 mm Voron 2.4 CoreXY printer that I specced, built and wired myself. I chose
+          the configuration, assembled the frame and motion system, wired both the 120 V
+          mains side and the 24 V electronics, and brought it up in Klipper. Since then I've
+          tuned it with input shaping and written macros for filament and color changes.
+          Converting it to a tool changer for multimaterial printing is the next step.
         </p>
       </section>
       <img
@@ -39,23 +40,83 @@
       <section>
         <h2>Challenge</h2>
         <p>
-          A kit gives you the frame and motion system. How well the printer runs depends
-          on the build and on the firmware setup. I wanted Hydra to handle filament
-          loads, unloads and mid-print color changes from a single prompt, run fast
-          without ringing, and fail safe when something goes wrong.
+          A Voron isn't sold as a finished printer. It's an open-source design: you choose
+          the configuration, source the parts and build every subsystem yourself, from the
+          frame to the wiring to the firmware. How well it prints comes down to that build.
+          The frame and gantry have to be square, or the gantry binds and the layers come
+          out uneven. The mains wiring has to be right, or the printer isn't safe to run.
         </p>
         <p>
-          It also had to work with the slicer I already use, with no extra steps for
-          each print, and leave room for a tool changer later.
+          I wanted a large, fast printer that I could trust on long prints, and that had
+          room to grow into a tool changer later.
         </p>
       </section>
       <section>
-        <h2>The build</h2>
+        <h2>Configuration</h2>
         <ul>
-          <li><strong>Frame and motion.</strong> Voron 2.4 with a 350 mm build volume: CoreXY motion on a flying gantry that levels itself at four points (quad gantry leveling).</li>
-          <li><strong>Electronics.</strong> An Orange Pi CM4 runs Klipper, Moonraker and Mainsail. A BTT Manta M8P mainboard acts as a USB-to-CAN bridge at 1 Mbit/s, so the toolhead needs only a power-and-CAN umbilical instead of a full wiring harness.</li>
-          <li><strong>Toolhead.</strong> Stealthburner with a Clockwork 2 extruder, Dragon HF hotend and an EBB SB2209 (RP2040) CAN toolhead board. Voron Tap probes the bed with the nozzle itself, so there's no separate Z endstop.</li>
-          <li><strong>Remote access.</strong> Mainsail and SSH over Tailscale, so I can check and run the printer from anywhere.</li>
+          <li><strong>350 mm build volume,</strong> the largest standard Voron 2.4 size.</li>
+          <li><strong>Stealthburner toolhead</strong> with a Clockwork 2 extruder and a Dragon HF hotend.</li>
+          <li><strong>CNC Voron Tap,</strong> which probes the bed with the nozzle itself, so the printer needs no separate Z endstop.</li>
+          <li><strong>EBB SB2209 CAN toolhead board,</strong> so the moving toolhead needs one power-and-CAN cable instead of a full wiring harness.</li>
+          <li><strong>BTT Manta M8P mainboard</strong> with an Orange Pi CM4 as the host computer.</li>
+        </ul>
+      </section>
+      <section>
+        <h2>Motion system and kinematics</h2>
+        <p>
+          Hydra moves in X and Y with CoreXY kinematics. Two stepper motors, A and B, sit at
+          the back corners of the gantry, and each one drives its own long belt that runs
+          around the gantry to the toolhead. Neither motor maps to a single axis. The
+          toolhead's motion comes from the sum and the difference of the two belts:
+        </p>
+        <dl class="tech-list">
+          <div><dt>X motion</dt><dd>&Delta;x = (&Delta;A + &Delta;B) / 2: both motors turn the same way</dd></div>
+          <div><dt>Y motion</dt><dd>&Delta;y = (&Delta;A &minus; &Delta;B) / 2: the motors turn in opposite directions</dd></div>
+        </dl>
+        <p>
+          It's a differential drive in the XY plane. On a differential-drive robot, the
+          average of the two wheel speeds moves it forward and their difference turns it.
+          It's the same idea as the differential swerve module I designed for VEX, where the
+          sum and difference of two motors drive the wheel and steer it. On every move,
+          Klipper solves the inverse kinematics (A = X + Y, B = X &minus; Y) to work out how far
+          each motor has to turn.
+        </p>
+        <p>
+          The reason for the extra complexity is moving mass. On many simpler printers, a
+          motor rides on a moving axis, or the whole bed slides back and forth under the
+          nozzle. On CoreXY neither motor moves in X or Y, so the moving parts are just the
+          toolhead and the X beam it rides on, and the printer can accelerate much harder.
+          Moves along X or Y also get the torque of both motors. The tradeoff is that the
+          two belts have to match in length and tension, or the gantry skews as it moves.
+        </p>
+        <p>
+          Z works differently. The bed stays fixed, and the whole XY gantry moves up and
+          down on four belts, one in each corner, each driven by its own motor through a
+          5:1 (80:16) gear reduction. Because Klipper controls the four corners separately,
+          it can level the gantry itself: Tap probes four points, and Klipper raises or lowers
+          each corner until the gantry is parallel to the bed (quad gantry leveling).
+        </p>
+      </section>
+      <section>
+        <h2>Building it square</h2>
+        <p>
+          I built the frame and motion system from the aluminum extrusions up. Both halves
+          of the motion system depend on a square, rigid machine. CoreXY's belts only
+          move the toolhead straight when the gantry is square, and gantry leveling can
+          correct a tilted gantry but not a twisted one. A racked frame or gantry binds,
+          wears the belts and shows up in every print. So I kept each axis square as I
+          built it and made sure every joint was tight, for a frame that's solid and stays true.
+        </p>
+      </section>
+      <section>
+        <h2>Electrical and wiring</h2>
+        <p>
+          I did all of the wiring, on both the AC and DC sides:
+        </p>
+        <ul>
+          <li><strong>120 V mains.</strong> Wired the AC input to the 24 V power supply and to a solid state relay that switches the bed heater. The mainboard controls the relay with a low-voltage signal, so the 120 V heater circuit stays separate from the control electronics.</li>
+          <li><strong>24 V DC.</strong> The power supply feeds the mainboard, which drives six stepper motors (the two CoreXY motors and the four Z motors), the bed heater relay and the Y endstop.</li>
+          <li><strong>CAN bus to the toolhead.</strong> One umbilical carries 24 V and CAN to the toolhead board, which runs the extruder motor, hotend, fans, LEDs, the X endstop, the accelerometer and Tap.</li>
         </ul>
         <figure class="project-figure">
           <img
@@ -68,30 +129,12 @@
         </figure>
       </section>
       <section>
-        <h2>Filament and color-change macros</h2>
-        <p>
-          The filament load, unload and purge flow started from the open-source FLAP
-          macros. I cleaned them up to use one set of pause, resume and cancel macros,
-          and added on-screen prompts that work in both Mainsail and KlipperScreen.
-          Loading asks for the material and purges until I confirm the color is clean.
-        </p>
+        <h2>Bring-up and configuration</h2>
         <ul>
-          <li><strong>Mid-print color changes.</strong> An <code>M600</code> pauses the print, parks, unloads, prompts for the new filament, loads, purges and resumes. I tested it end to end on a real print.</li>
-          <li><strong>Slicer integration.</strong> PrusaSlicer's pause and color-change markers call these macros directly, with no slicer-side setup.</li>
-          <li><strong>Mid-layer swaps.</strong> PrusaSlicer can only change color between layers. I wrote a Python post-processing script that finds where one object ends within a layer and inserts the swap there. That lets the printer lay down text or artwork in one color and the rest of the layer in another. If an object name doesn't match, the script stops with an error instead of writing a bad file.</li>
-          <li><strong>Status lighting.</strong> Added Stealthburner LED states for loading, unloading, purging, paused and error, tuned by eye on the real LEDs.</li>
-        </ul>
-        <!-- PHOTO (later): a two-color print made with a mid-layer swap, as a project-figure like the toolhead one above. -->
-      </section>
-      <section>
-        <h2>Bugs found in testing</h2>
-        <p>
-          Testing the macros on real prints, and reading through the code, turned up three problems:
-        </p>
-        <ul>
-          <li><strong>Load deadlock.</strong> The load step decided whether to reheat using one temperature, then waited for a higher one. With the hotend in between, the heater was never set high enough, and the wait blocked the whole command queue; only an emergency stop cleared it. Both steps now use the same target. The rule I took from it: every temperature wait must wait for a value the heater was actually set to.</li>
-          <li><strong>Inverted cooldown setting.</strong> The cooldown-after-unload option did the opposite of its name. It now cools to a 150 &deg;C idle temperature when on, which matches the print start sequence, so the next print doesn't wait on a cooldown.</li>
-          <li><strong>Unsafe sensor trigger.</strong> The filament-insert handler would start a real heat-and-load on any signal from the sensor pin, even with no sensor installed. That meant a floating pin could start an unattended load. The whole sensor path now stays disabled until the sensor is wired and switched on.</li>
+          <li><strong>Firmware.</strong> Flashed Klipper to the mainboard and the toolhead board, and set the mainboard up as a USB-to-CAN bridge at 1 Mbit/s.</li>
+          <li><strong>Motion setup.</strong> Configured motor directions and currents, the endstops, Tap, quad gantry leveling and the bed mesh. The travel limits match the printer's real reach: 350 &times; 357 &times; 290 mm.</li>
+          <li><strong>Reliable host.</strong> Moved the host's operating system from an SD card, which kept corrupting, to the board's onboard eMMC storage.</li>
+          <li><strong>Remote access.</strong> Mainsail, KlipperScreen and SSH over Tailscale, so I can check and run the printer from anywhere.</li>
         </ul>
       </section>
       <section>
@@ -106,9 +149,22 @@
         </dl>
         <p>
           Both axes share one acceleration limit, so I set it to 4,000 mm/s&sup2; to match the
-          stricter Y axis. The shaper settings live in a separate config file, so the main
-          printer config and its auto-saved section stay untouched.
+          stricter Y axis.
         </p>
+      </section>
+      <section>
+        <h2>Filament and color-change macros</h2>
+        <p>
+          With the printer running, I set it up to handle filament from a single prompt.
+          The load, unload and purge flow started from the open-source FLAP macros, which I
+          cleaned up and connected to on-screen prompts in Mainsail and KlipperScreen.
+        </p>
+        <ul>
+          <li><strong>Mid-print color changes.</strong> An <code>M600</code> pauses the print, parks, unloads, prompts for the new filament, loads, purges and resumes. PrusaSlicer's color-change markers call it directly.</li>
+          <li><strong>Mid-layer swaps.</strong> PrusaSlicer can only change color between layers, so I wrote a Python post-processing script that inserts the swap where one object ends within a layer. That lets the printer lay down text in one color and the rest of the layer in another.</li>
+          <li><strong>Fixes from testing.</strong> Real prints turned up three bugs, which I fixed: a load step that could deadlock the command queue, a cooldown option that did the opposite of its name, and a sensor handler that could start a heat-and-load with no sensor installed.</li>
+        </ul>
+        <!-- PHOTO (later): a two-color print made with a mid-layer swap, as a project-figure like the toolhead one above. -->
       </section>
       <section>
         <h2>In progress</h2>
@@ -138,8 +194,8 @@
       <section>
         <h2>Tools &amp; Applied Skills</h2>
         <dl class="tech-list">
-          <div><dt>Tools</dt><dd>Voron 2.4, Klipper, Moonraker, Mainsail, KlipperScreen, CAN bus (EBB SB2209, Manta M8P), Voron Tap, ADXL345, PrusaSlicer, Python</dd></div>
-          <div><dt>Skills</dt><dd>Printer assembly and wiring, firmware configuration, G-code macro development, debugging on hardware, input shaping, slicer post-processing, CAD for fixtures</dd></div>
+          <div><dt>Tools</dt><dd>Voron 2.4, solid state relay, Klipper, Mainsail, KlipperScreen, CAN bus (EBB SB2209, Manta M8P), Voron Tap, ADXL345, PrusaSlicer, Python</dd></div>
+          <div><dt>Skills</dt><dd>CoreXY and gantry kinematics, mechanical assembly, frame and gantry alignment, 120 V AC and 24 V DC wiring, CAN bus, firmware bring-up, Klipper configuration, input shaping, G-code macros, debugging on hardware, CAD for fixtures</dd></div>
         </dl>
       </section>
       <section>
